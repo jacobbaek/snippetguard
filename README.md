@@ -30,6 +30,8 @@ docker push your-registry/snippetguard:0.0.1
 
 ### 2. Create TLS certificate 
 using cert-manager 
+before deploy snippetguard, install cert-manager in your cluster.
+https://cert-manager.io/docs/installation/
 
 ### 3. Deploy Kubernetes resource
 
