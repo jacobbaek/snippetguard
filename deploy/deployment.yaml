@@ -1,0 +1,112 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ingress-snippet-guard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: snippet-guard
+  namespace: ingress-snippet-guard
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: snippet-guard
+  template:
+    metadata:
+      labels:
+        app: snippet-guard
+    spec:
+      containers:
+        - name: webhook
+          # replace your registry image.
+          image: dubaek/snippetguard:0.0.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8443
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthz
+              port: 8443
+            initialDelaySeconds: 3
+          livenessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthz
+              port: 8443
+            initialDelaySeconds: 10
+      volumes:
+        - name: tls
+          secret:
+            secretName: snippet-guard-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: snippet-guard-svc
+  namespace: ingress-snippet-guard
+spec:
+  selector:
+    app: snippet-guard
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8443
+---
+# cert-manager: SelfSigned Issuer + TLS Cert
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: snippet-guard-selfsigned
+  namespace: ingress-snippet-guard
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: snippet-guard-cert
+  namespace: ingress-snippet-guard
+spec:
+  secretName: snippet-guard-tls
+  issuerRef:
+    name: snippet-guard-selfsigned
+  dnsNames:
+    - snippet-guard-svc.ingress-snippet-guard.svc
+    - snippet-guard-svc.ingress-snippet-guard.svc.cluster.local
+---
+# Validating Webhook Configuration
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: snippet-guard.webhook
+  annotations:
+    # automatically inject CA by cert-manager
+    cert-manager.io/inject-ca-from: ingress-snippet-guard/snippet-guard-cert
+webhooks:
+  - name: ingress-snippet-guard.k8s.local
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    timeoutSeconds: 5
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    namespaceSelector: {} 
+    rules:
+      - apiGroups:   ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations:  ["CREATE", "UPDATE"]
+        resources:   ["ingresses"]
+        scope:       "Namespaced"
+    clientConfig:
+      service:
+        namespace: ingress-snippet-guard
+        name: snippet-guard-svc
+        path: /validate
+        port: 443
+
